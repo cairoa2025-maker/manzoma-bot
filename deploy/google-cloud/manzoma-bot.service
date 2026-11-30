@@ -1,0 +1,24 @@
+[Unit]
+Description=Manzoma districts Excel Telegram bot (@manzoma2026_bot)
+Documentation=file:///opt/manzoma-bot/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bot
+Group=bot
+WorkingDirectory=/opt/manzoma-bot
+# Bun يقرأ ملف .env من مجلد المشروع تلقائياً، لذا لا حاجة لـ EnvironmentFile
+# --smol يقلل استهلاك الذاكرة (مناسب لسيرفر 1GB)
+ExecStart=/usr/local/bin/bun --smol src/index.ts
+Restart=always
+RestartSec=10
+TimeoutStopSec=25
+KillSignal=SIGTERM
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=manzoma-bot
+
+[Install]
+WantedBy=multi-user.target

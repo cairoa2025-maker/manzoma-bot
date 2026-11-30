@@ -1,0 +1,44 @@
+name: Telegram bot (manzoma)
+
+# الطريقة: مهمة واحدة طويلة (~5.5 ساعة) بدل مهام قصيرة كل 5 دقائق.
+# الجدول كل 5 دقائق يضمن أن مهمة جديدة تبدأ تلقائياً بعد انتهاء الحالية،
+# و concurrency يمنع تشغيل نسختين في نفس الوقت (وإلا حدث خطأ 409).
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      run_seconds:
+        description: 'مدة التشغيل بالثواني (19800 = 5.5 ساعة)'
+        required: false
+        default: '19800'
+
+concurrency:
+  group: telegram-bot
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: تثبيت الحزم
+        run: bun install --frozen-lockfile
+
+      - name: تشغيل البوت
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GOOGLE_DRIVE_URL: ${{ secrets.GOOGLE_DRIVE_URL }}
+          CACHE_TTL_SECONDS: '600'
+          RUN_SECONDS: ${{ github.event.inputs.run_seconds || '19800' }}
+        run: bun src/index.ts
