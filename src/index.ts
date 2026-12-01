@@ -92,7 +92,27 @@ async function main(): Promise<void> {
   log(running ? 'انتهت مدة التشغيل — إغلاق منظم' : 'تم إيقاف البوت')
 }
 
-main().catch((error: unknown) => {
+// على GitHub Actions التسلسل يعتمد على نجاح المهمة، لذا نُعيد المحاولة عند فشل
+// البدء (شبكة متعثرة أو 409 من نسخة سابقة) بدل الخروج من أول خطأ.
+const START_ATTEMPTS = 3
+
+async function runWithRetry(): Promise<void> {
+  for (let attempt = 1; attempt <= START_ATTEMPTS; attempt += 1) {
+    try {
+      await main()
+      return
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(`فشل التشغيل (محاولة ${attempt}/${START_ATTEMPTS}): ${message}`)
+      if (attempt === START_ATTEMPTS) {
+        process.exit(1)
+      }
+      await sleep(15_000 * attempt)
+    }
+  }
+}
+
+runWithRetry().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : error)
   process.exit(1)
 })
