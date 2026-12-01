@@ -1,14 +1,13 @@
 name: Telegram bot (manzoma)
 
-# الطريقة: مهمة واحدة طويلة (~5.5 ساعة) تتسلسل تلقائياً.
-# 1) workflow_run: عند نجاح المهمة تُطلق التالية فوراً (فجوة ثوانٍ، بلا توكن إضافي).
-# 2) schedule: احتياط كل 5 دقائق لو انقطعت السلسلة.
-# 3) concurrency: نسخة واحدة فقط في وقت واحد (وإلا حدث خطأ 409 من تليجرام).
+# مهمة واحدة طويلة (~5.5 ساعة). تبدأ بطريقتين:
+# 1) الجدول كل 5 دقائق: مع concurrency يبدأ تشغيل جديد فور انتهاء الحالي
+#    (يحتفظ GitHub بتشغيل واحد في الانتظار، ولا يعمل اثنان معاً → لا خطأ 409).
+# 2) workflow_dispatch يدوياً من تبويب Actions.
+# وتُسلسل التشغيلات عبر workflow-run-chain.yml (ملف منفصل، لأن مهمة
+# لا يجوز أن تستمع إلى نفسها في GitHub).
 
 on:
-  workflow_run:
-    workflows: ["Telegram bot (manzoma)"]
-    types: [completed]
   schedule:
     - cron: '*/5 * * * *'
   workflow_dispatch:
@@ -27,8 +26,6 @@ permissions:
 
 jobs:
   bot:
-    # لا نُسلسل إلا بعد مهمة ناجحة، حتى لا يتحول أي فشل متكرر إلى حلقة تُهدر الدقائق.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 350
     steps:
