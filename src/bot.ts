@@ -11,6 +11,7 @@ import {
   statusText,
   type District,
   type LegalFilter,
+  type ResendScope,
   type StatusFilter,
 } from './query'
 import type { DatasetStore } from './store'
@@ -47,7 +48,7 @@ const HELP_TEXT = [
   'فلتر الرفض / إعادة الإرسال (العمود AH يحتوي <b>إعادة الدراسة</b>):',
   '• <code>حي المرج مرفوض</code>',
   '• <code>حي المرج إعادة إرسال</code> — نفس النتيجة',
-  'يُحصر الناتج على <b>أحدث تاريخ رد محافظة</b> (العمود J) في هذه المتغيرات، ويمكن جمعه مع القانوني أو kml.',
+  'يعرض البوت اختيارين: <b>اليوم فقط</b> (أحدث تاريخ رد محافظة في العمود J) أو <b>كل المرفوض</b>، ويمكن جمعه مع القانوني أو kml.',
   '',
   'أضف <code>kml</code> لأي طلب لاستلامه كخريطة: <code>حي المرج قانوني kml</code>',
   '',
@@ -80,8 +81,16 @@ function legalCode(legal: LegalFilter | null): string {
   return String(index < 0 ? 0 : index)
 }
 
-function modeCode(resend: boolean): string {
-  return resend ? 'r' : 'n'
+function modeCode(scope: ResendScope | null): string {
+  if (scope === 'all') return 'a'
+  if (scope === 'latest') return 'r'
+  return 'n'
+}
+
+function resendScopeFromCode(code: string): ResendScope | null {
+  if (code === 'a') return 'all'
+  if (code === 'r') return 'latest'
+  return null
 }
 
 function formatCounts(total: number, answered: number, pending: number): string {
@@ -198,7 +207,75 @@ export class DistrictBot {
       return
     }
 
-    await this.sendDistrictResult(chatId, dataset, district, query.status, query.legal, query.wantKml, query.resend)
+    if (query.resend) {
+      await this.sendResendChoice(chatId, dataset, district, query.legal, query.wantKml)
+      return
+    }
+
+    await this.sendDistrictResult(chatId, dataset, district, query.status, query.legal, query.wantKml, null)
+  }
+
+  /** عند طلب "مرفوض" نعرض اختياراً: صفوف أحدث تاريخ (J) فقط أو كل الصفوف المرفوضة. */
+  private async sendResendChoice(
+    chatId: number,
+    dataset: Dataset,
+    district: District,
+    legal: LegalFilter | null,
+    wantKml: boolean,
+  ): Promise<void> {
+    const all = resendRowsForDistrict(dataset, district, legal, 'all')
+    const latestScope = resendRowsForDistrict(dataset, district, legal, 'latest')
+    const counts = formatCounts(all.total, all.answered, all.pending)
+    const index = districtIndex(dataset, district)
+    const legalButton = legalCode(legal)
+    const action = wantKml ? 'kml' : 'xls'
+    const rejected = all.rejected ?? all.rows.length
+
+    if (all.rows.length === 0 && latestScope.rows.length === 0) {
+      await this.telegram.sendMessage(
+        chatId,
+        [
+          `لا توجد متغيرات «مرفوض / إعادة إرسال» في <b>${escapeHtml(district.name)}</b>.`,
+          counts,
+          legal ? `⚖️ القانوني: ${escapeHtml(legal)}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n'),
+      )
+      return
+    }
+
+    const text = [
+      `📍 <b>${escapeHtml(district.name)}</b>`,
+      counts,
+      `♻️ مرفوض / إعادة إرسال: <b>${rejected}</b>${legal ? ` — القانوني: ${escapeHtml(legal)}` : ''}`,
+      latestScope.latest
+        ? `🕓 آخر تاريخ رد محافظة (J): <b>${latestScope.latest}</b> — متغيرات هذا اليوم: <b>${latestScope.rows.length}</b>`
+        : '🕓 لا يوجد تاريخ رد محافظة في هذه المتغيرات.',
+      '',
+      'اختر ما تريد إرساله:',
+    ].join('\n')
+
+    const buttons: InlineKeyboard = {
+      inline_keyboard: [
+        [
+          {
+            text: latestScope.latest
+              ? `📅 اليوم فقط ${latestScope.latest} (${latestScope.rows.length})`
+              : '📅 اليوم فقط (0)',
+            callback_data: `${action}:${index}:p:${legalButton}:${modeCode('latest')}`,
+          },
+        ],
+        [
+          {
+            text: `📋 كل المرفوض (${rejected})`,
+            callback_data: `${action}:${index}:p:${legalButton}:${modeCode('all')}`,
+          },
+        ],
+      ],
+    }
+
+    await this.telegram.sendMessage(chatId, text, { reply_markup: buttons })
   }
 
   private async sendDistrictResult(
@@ -208,12 +285,17 @@ export class DistrictBot {
     status: StatusFilter,
     legal: LegalFilter | null,
     wantKml: boolean,
-    resend = false,
+    resendScope: ResendScope | null = null,
   ): Promise<void> {
+    const resend = resendScope !== null
     const result = resend
-      ? resendRowsForDistrict(dataset, district, legal)
+      ? resendRowsForDistrict(dataset, district, legal, resendScope)
       : rowsForDistrict(dataset, district, status, legal)
-    const scopeLabel = resend ? 'مرفوض / إعادة إرسال' : statusText(status)
+    const scopeLabel = resend
+      ? resendScope === 'all'
+        ? 'مرفوض / إعادة إرسال — كل المرفوض'
+        : 'مرفوض / إعادة إرسال — اليوم فقط'
+      : statusText(status)
     const counts = formatCounts(result.total, result.answered, result.pending)
     const index = districtIndex(dataset, district)
     const legalButton = legalCode(legal)
@@ -244,7 +326,7 @@ export class DistrictBot {
       const alternatives = SCOPES.filter((scope) => scope !== status).map((scope) => [
         {
           text: `إرسال ${statusText(scope)} (Excel)`,
-          callback_data: `xls:${index}:${SCOPE_CODE[scope]}:${legalButton}:${modeCode(resend)}`,
+          callback_data: `xls:${index}:${SCOPE_CODE[scope]}:${legalButton}:${modeCode(null)}`,
         },
       ])
       await this.telegram.sendMessage(chatId, text, {
@@ -255,7 +337,7 @@ export class DistrictBot {
 
     await this.telegram.sendChatAction(chatId, 'upload_document')
     const baseName = resend
-      ? `${slug(district.name)}-مرفوض-و-اعادة-ارسال${result.latest ? `-${result.latest}` : ''}${legal ? `-${slug(legal)}` : ''}`
+      ? `${slug(district.name)}-مرفوض${resendScope === 'all' ? '-كل-المرفوض' : result.latest ? `-${result.latest}` : ''}${legal ? `-${slug(legal)}` : ''}`
       : `${slug(district.name)}-${SCOPE_FILE[status]}${legal ? `-${slug(legal)}` : ''}`
 
     const caption = [
@@ -263,6 +345,7 @@ export class DistrictBot {
       counts,
       `📄 النطاق: ${scopeLabel} — عدد الصفوف في الملف: <b>${result.rows.length}</b>`,
       resend && result.latest ? `🕓 آخر تاريخ رد محافظة (J): <b>${result.latest}</b>` : '',
+      resend && resendScope === 'all' ? '📋 النطاق الزمني: كل الصفوف المرفوضة' : '',
       legal ? `⚖️ القانوني (V): <b>${escapeHtml(legal)}</b>` : '',
     ]
       .filter(Boolean)
@@ -274,7 +357,7 @@ export class DistrictBot {
             [
               {
                 text: '📊 إرسال نفس البيانات Excel',
-                callback_data: `xls:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resend)}`,
+                callback_data: `xls:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resendScope)}`,
               },
             ],
           ],
@@ -284,7 +367,7 @@ export class DistrictBot {
             [
               {
                 text: '🗺 إرسال نفس البيانات KML',
-                callback_data: `kml:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resend)}`,
+                callback_data: `kml:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resendScope)}`,
               },
             ],
           ],
@@ -307,7 +390,7 @@ export class DistrictBot {
       scope: scopeLabel,
       legal,
       columnLimit: columnLetterToIndex(this.config.exportLastColumn) + 1,
-      latestDate: resend ? (result.latest ?? null) : undefined,
+      latestDate: !resend ? undefined : resendScope === 'latest' ? (result.latest ?? null) : null,
     })
     if (bytes.byteLength > FILE_LIMIT) {
       await this.telegram.sendMessage(chatId, 'الملف أكبر من الحد المسموح به لتليجرام. جرّب حياً آخر.')
@@ -348,7 +431,7 @@ export class DistrictBot {
       scopeFromCode(rawScope),
       legalFromCode(rawLegal),
       action === 'kml',
-      rawMode === 'r',
+      resendScopeFromCode(rawMode),
     )
   }
 

@@ -146,7 +146,15 @@ export function matchDistrict(dataset: Dataset, input: string): DistrictMatch {
   return { district: null, candidates: partial.slice(0, 8) }
 }
 
-export type DistrictRows = { rows: RecordRow[]; total: number; answered: number; pending: number; latest?: string | null }
+export type DistrictRows = {
+  rows: RecordRow[]
+  total: number
+  answered: number
+  pending: number
+  latest?: string | null
+  /** عدد صفوف "مرفوض" كلها قبل حصرها في يوم واحد. */
+  rejected?: number
+}
 
 /** يفلتر صفوف الحي حسب نطاق حالة الرد والعمود V (القانوني). */
 export function rowsForDistrict(
@@ -185,14 +193,19 @@ export function latestReplyDate(rows: RecordRow[]): string | null {
   return latest || null
 }
 
+/** نطاق طلب "مرفوض": كل الصفوف المرفوضة أو صفوف أحدث تاريخ رد محافظة فقط. */
+export type ResendScope = 'latest' | 'all'
+
 /**
- * صفوف "مرفوض / إعادة إرسال": العمود AH يحتوي "إعادة الدراسة"، ولم يتم الرد عليها بعد،
- * ومحصورة على أحدث تاريخ رد محافظة (العمود J) الموجود في هذه الصفوف.
+ * صفوف "مرفوض / إعادة إرسال": العمود AH يحتوي "إعادة الدراسة"، ولم يتم الرد عليها بعد.
+ * - scope = "latest" (الافتراضي): محصورة على أحدث تاريخ رد محافظة (العمود J) في هذه الصفوف.
+ * - scope = "all": كل الصفوف المرفوضة بغض النظر عن التاريخ.
  */
 export function resendRowsForDistrict(
   dataset: Dataset,
   district: District,
   legal: LegalFilter | null = null,
+  scope: ResendScope = 'latest',
 ): DistrictRows {
   const all = dataset.records.filter((record) => districtKey(record.district) === district.key)
   const answered = all.filter((record) => record.answered).length
@@ -200,11 +213,13 @@ export function resendRowsForDistrict(
   const rejected = all.filter((record) => isResendStatus(record.status) && !record.answered)
   const latest = latestReplyDate(rejected) ?? latestReplyDate(all)
 
-  let rows = latest ? rejected.filter((record) => record.replyDate === latest) : rejected
+  let rejectedRows = rejected
   if (legal) {
     const target = normalizeArabic(legal)
-    rows = rows.filter((record) => normalizeArabic(record.legal) === target)
+    rejectedRows = rejectedRows.filter((record) => normalizeArabic(record.legal) === target)
   }
 
-  return { rows, total: all.length, answered, pending: all.length - answered, latest }
+  const rows = scope === 'all' || !latest ? rejectedRows : rejectedRows.filter((record) => record.replyDate === latest)
+
+  return { rows, total: all.length, answered, pending: all.length - answered, latest, rejected: rejectedRows.length }
 }

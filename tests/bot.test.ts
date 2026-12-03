@@ -264,6 +264,20 @@ describe('طلب مرفوض / إعادة إرسال', () => {
     // "إعادة الدراسة في المركز الرئيسي" تُعتبر تم الرد ولا تدخل في الناتج.
     expect(resendRowsForDistrict(dataset, district, 'قانوني').rows).toHaveLength(0)
   })
+
+  test('نطاق كل المرفوض يرجع كل الصفوف مهما كان تاريخ J', async () => {
+    const dataset = await run()
+    const district = listDistricts(dataset).find((item) => item.key === 'المرج')!
+    const all = resendRowsForDistrict(dataset, district, null, 'all')
+    expect(all.rows.map((row) => row.varNo)).toEqual(['19', '22'])
+    expect(all.rejected).toBe(2)
+    expect(all.latest).toBe('2026-03-10')
+    // الفلتر القانوني يُطبق قبل تقسيم النطاقين.
+    const legalAll = resendRowsForDistrict(dataset, district, 'قانوني', 'all')
+    expect(legalAll.rows.map((row) => row.varNo)).toEqual(['22'])
+    expect(legalAll.rejected).toBe(1)
+    expect(resendRowsForDistrict(dataset, district, 'قانوني', 'latest').rows).toHaveLength(0)
+  })
 })
 
 describe('ملف الإكسل الناتج', () => {
