@@ -47,9 +47,11 @@ export function parseCoordinate(value: CellValue): number | null {
 export function parseDateKey(value: CellValue): string {
   if (value instanceof Date) {
     if (Number.isNaN(value.getTime())) return ''
-    const month = String(value.getMonth() + 1).padStart(2, '0')
-    const day = String(value.getDate()).padStart(2, '0')
-    return `${value.getFullYear()}-${month}-${day}`
+    // ExcelJS ينشئ خلايا التاريخ عند منتصف الليل UTC، لذا نقرأ بتوقيت UTC
+    // حتى لا يتغير اليوم حسب توقيت الجهاز (مثل UTC-5).
+    const month = String(value.getUTCMonth() + 1).padStart(2, '0')
+    const day = String(value.getUTCDate()).padStart(2, '0')
+    return `${value.getUTCFullYear()}-${month}-${day}`
   }
   const raw = cellToText(value).replace(/[\u0660-\u0669]/g, (digit) => String('\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(digit)))
   const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)

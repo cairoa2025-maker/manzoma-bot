@@ -6,7 +6,7 @@ import { buildDistrictWorkbook } from '../src/export-xlsx'
 import { loadConfig } from '../src/config'
 import { districtKey, normalizeArabic } from '../src/arabic'
 import { listDistricts, matchDistrict, parseQuery, resendRowsForDistrict, rowsForDistrict } from '../src/query'
-import { isAnswered, parseCoordinate, readWorkbook } from '../src/read'
+import { isAnswered, parseCoordinate, parseDateKey, readWorkbook } from '../src/read'
 import { extractFolderId, parseEmbeddedFolder, parseEmbeddedDate, pickWorkbookFile } from '../src/drive'
 
 const HEADERS = [
@@ -250,6 +250,9 @@ describe('طلب مرفوض / إعادة إرسال', () => {
     const dataset = await run()
     expect(dataset.columns.reply).toBe('J')
     expect(dataset.records[2]!.replyDate).toBe('2026-03-10')
+    expect(parseDateKey(new Date(Date.UTC(2026, 2, 10)))).toBe('2026-03-10')
+    expect(parseDateKey('2026-3-9')).toBe('2026-03-09')
+    expect(parseDateKey('')).toBe('')
   })
 
   test('يعرض إعادة الدراسة غير المردودة على أحدث تاريخ رد محافظة فقط', async () => {
