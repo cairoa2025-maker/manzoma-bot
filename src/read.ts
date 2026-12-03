@@ -8,6 +8,7 @@ const STATUS_HEADERS = ['حالة المتغير', 'حالة المتغير ال
 const LAT_HEADERS = ['خط العرض', 'العرض', 'lat', 'latitude']
 const LON_HEADERS = ['خط الطول', 'الطول', 'lon', 'lng', 'longitude']
 const LEGAL_HEADERS = ['القانوني', 'الوضع القانوني', 'الحالة القانونية', 'نوع الملكية']
+const REPLY_HEADERS = ['تاريخ رد المحافظة', 'تاريخ رد المحافظه']
 
 function cellValue(value: ExcelJS.CellValue): CellValue {
   if (value === null || value === undefined) return null
@@ -40,6 +41,20 @@ export function parseCoordinate(value: CellValue): number | null {
   const normalized = raw.replace(',', '.')
   const parsed = Number.parseFloat(normalized)
   return Number.isFinite(parsed) ? parsed : null
+}
+
+/** تاريخ بصيغة YYYY-MM-DD من خلية تاريخ أو نص، أو نص فارغ. */
+export function parseDateKey(value: CellValue): string {
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return ''
+    const month = String(value.getMonth() + 1).padStart(2, '0')
+    const day = String(value.getDate()).padStart(2, '0')
+    return `${value.getFullYear()}-${month}-${day}`
+  }
+  const raw = cellToText(value).replace(/[\u0660-\u0669]/g, (digit) => String('\u0660\u0661\u0662\u0663\u0664\u0665\u0666\u0667\u0668\u0669'.indexOf(digit)))
+  const match = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/)
+  if (!match) return ''
+  return `${match[1]}-${match[2]!.padStart(2, '0')}-${match[3]!.padStart(2, '0')}`
 }
 
 function headerIndex(headers: string[], candidates: string[]): number {
@@ -121,6 +136,11 @@ export async function readWorkbook(
     return found !== -1 ? found : columnLetterToIndex(config.legalColumn)
   })()
 
+  const replyIndex = (() => {
+    const found = headerIndex(headers, REPLY_HEADERS)
+    return found !== -1 ? found : columnLetterToIndex(config.replyColumn)
+  })()
+
   const columnCount = Math.max(
     headers.length,
     districtIndex + 1,
@@ -128,6 +148,7 @@ export async function readWorkbook(
     latIndex + 1,
     lonIndex + 1,
     legalIndex + 1,
+    replyIndex + 1,
   )
   const notesIndex = headerIndex(headers, ['ملاحظات المركز المحلى', 'ملاحظات'])
   const sheyakhaIndex = headerIndex(headers, ['اسم الشياخة', 'الشياخة'])
@@ -156,6 +177,7 @@ export async function readWorkbook(
       sheyakha: cellToText(cells[sheyakhaIndex] ?? null),
       notes: cellToText(cells[notesIndex] ?? null),
       legal: cellToText(cells[legalIndex] ?? null),
+      replyDate: parseDateKey(cells[replyIndex] ?? null),
     })
   }
 
@@ -171,6 +193,7 @@ export async function readWorkbook(
       lat: columnIndexToLetter(latIndex),
       lon: columnIndexToLetter(lonIndex),
       legal: columnIndexToLetter(legalIndex),
+      reply: columnIndexToLetter(replyIndex),
     },
   }
 }

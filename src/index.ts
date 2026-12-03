@@ -29,6 +29,9 @@ async function main(): Promise<void> {
     `مصدر البيانات: ${config.excelFile || config.driveFolderId || config.driveFileId || config.driveUrl}`,
   )
   log(`عمود الحي: ${config.districtColumn} — عمود الحالة: ${config.statusColumn} — علامة الرد: ${config.answerMarker}`)
+  log(
+    `عمود تاريخ رد المحافظة: ${config.replyColumn} — ملف الإكسل حتى العمود: ${config.exportLastColumn}`,
+  )
 
   await telegram
     .setMyCommands([

@@ -1,4 +1,4 @@
-import type { Config } from './config'
+import { columnLetterToIndex, type Config } from './config'
 import { buildDistrictKml, countWithoutCoordinates } from './export-kml'
 import { buildDistrictWorkbook } from './export-xlsx'
 import {
@@ -6,6 +6,7 @@ import {
   listDistricts,
   matchDistrict,
   parseQuery,
+  resendRowsForDistrict,
   rowsForDistrict,
   statusText,
   type District,
@@ -43,6 +44,11 @@ const HELP_TEXT = [
   'عند استخدام هذا الفلتر يُرسل <b>تم الرد</b> افتراضياً، ويمكن جمعه مع الحالة:',
   '<code>حي المرج قانوني لم يتم الرد</code>',
   '',
+  'فلتر الرفض / إعادة الإرسال (العمود AH يحتوي <b>إعادة الدراسة</b>):',
+  '• <code>حي المرج مرفوض</code>',
+  '• <code>حي المرج إعادة إرسال</code> — نفس النتيجة',
+  'يُحصر الناتج على <b>أحدث تاريخ رد محافظة</b> (العمود J) في هذه المتغيرات، ويمكن جمعه مع القانوني أو kml.',
+  '',
   'أضف <code>kml</code> لأي طلب لاستلامه كخريطة: <code>حي المرج قانوني kml</code>',
   '',
   'الأوامر:',
@@ -74,6 +80,10 @@ function legalCode(legal: LegalFilter | null): string {
   return String(index < 0 ? 0 : index)
 }
 
+function modeCode(resend: boolean): string {
+  return resend ? 'r' : 'n'
+}
+
 function formatCounts(total: number, answered: number, pending: number): string {
   return `إجمالي المتغيرات: <b>${total}</b> | تم الرد: <b>${answered}</b> | لم يتم الرد: <b>${pending}</b>`
 }
@@ -88,7 +98,7 @@ function keyboard(candidates: District[], dataset: Dataset): InlineKeyboard | un
   return {
     inline_keyboard: candidates.slice(0, 8).map((district) => {
       const index = all.findIndex((item) => item.key === district.key)
-      return [{ text: `${district.name} (${district.pending} لم يتم الرد)`, callback_data: `xls:${index}:p:0` }]
+      return [{ text: `${district.name} (${district.pending} لم يتم الرد)`, callback_data: `xls:${index}:p:0:n` }]
     }),
   }
 }
@@ -139,7 +149,7 @@ export class DistrictBot {
       const districts = listDistricts(dataset).length
       await this.telegram.sendMessage(
         chatId,
-        `تم تحديث البيانات من <b>${escapeHtml(dataset.source)}</b>\nورقة: ${escapeHtml(dataset.sheetName)}\nعدد المتغيرات: <b>${dataset.records.length}</b> — عدد الأحياء: <b>${districts}</b>\nأعمدة: الحي <b>${dataset.columns.district}</b> — الحالة <b>${dataset.columns.status}</b> — القانوني <b>${dataset.columns.legal}</b>`,
+        `تم تحديث البيانات من <b>${escapeHtml(dataset.source)}</b>\nورقة: ${escapeHtml(dataset.sheetName)}\nعدد المتغيرات: <b>${dataset.records.length}</b> — عدد الأحياء: <b>${districts}</b>\nأعمدة: الحي <b>${dataset.columns.district}</b> — الحالة <b>${dataset.columns.status}</b> — القانوني <b>${dataset.columns.legal}</b> — تاريخ رد المحافظة <b>${dataset.columns.reply}</b>`,
       )
       return
     }
@@ -188,7 +198,7 @@ export class DistrictBot {
       return
     }
 
-    await this.sendDistrictResult(chatId, dataset, district, query.status, query.legal, query.wantKml)
+    await this.sendDistrictResult(chatId, dataset, district, query.status, query.legal, query.wantKml, query.resend)
   }
 
   private async sendDistrictResult(
@@ -198,15 +208,29 @@ export class DistrictBot {
     status: StatusFilter,
     legal: LegalFilter | null,
     wantKml: boolean,
+    resend = false,
   ): Promise<void> {
-    const result = rowsForDistrict(dataset, district, status, legal)
+    const result = resend
+      ? resendRowsForDistrict(dataset, district, legal)
+      : rowsForDistrict(dataset, district, status, legal)
+    const scopeLabel = resend ? 'مرفوض / إعادة إرسال' : statusText(status)
     const counts = formatCounts(result.total, result.answered, result.pending)
     const index = districtIndex(dataset, district)
     const legalButton = legalCode(legal)
 
     if (result.rows.length === 0) {
-      const text =
-        status === 'pending' && result.pending === 0
+      const text = resend
+        ? [
+            `لا توجد متغيرات «مرفوض / إعادة إرسال» في <b>${escapeHtml(district.name)}</b>.`,
+            counts,
+            result.latest
+              ? `🕓 آخر تاريخ رد محافظة (J): <b>${result.latest}</b>`
+              : '🕓 لا يوجد تاريخ رد محافظة في هذه المتغيرات.',
+            legal ? `⚖️ القانوني: ${escapeHtml(legal)}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : status === 'pending' && result.pending === 0
           ? `✅ <b>${escapeHtml(district.name)}</b>\n${counts}\nكل المتغيرات في هذا الحي تم الرد عليها.`
           : [
               `لا توجد متغيرات مطابقة في <b>${escapeHtml(district.name)}</b>.`,
@@ -218,7 +242,10 @@ export class DistrictBot {
               .join('\n')
 
       const alternatives = SCOPES.filter((scope) => scope !== status).map((scope) => [
-        { text: `إرسال ${statusText(scope)} (Excel)`, callback_data: `xls:${index}:${SCOPE_CODE[scope]}:${legalButton}` },
+        {
+          text: `إرسال ${statusText(scope)} (Excel)`,
+          callback_data: `xls:${index}:${SCOPE_CODE[scope]}:${legalButton}:${modeCode(resend)}`,
+        },
       ])
       await this.telegram.sendMessage(chatId, text, {
         reply_markup: alternatives.length > 0 ? { inline_keyboard: alternatives } : undefined,
@@ -227,12 +254,15 @@ export class DistrictBot {
     }
 
     await this.telegram.sendChatAction(chatId, 'upload_document')
-    const baseName = `${slug(district.name)}-${SCOPE_FILE[status]}${legal ? `-${slug(legal)}` : ''}`
+    const baseName = resend
+      ? `${slug(district.name)}-مرفوض-و-اعادة-ارسال${result.latest ? `-${result.latest}` : ''}${legal ? `-${slug(legal)}` : ''}`
+      : `${slug(district.name)}-${SCOPE_FILE[status]}${legal ? `-${slug(legal)}` : ''}`
 
     const caption = [
       `📍 <b>${escapeHtml(district.name)}</b>`,
       counts,
-      `📄 النطاق: ${statusText(status)} — عدد الصفوف في الملف: <b>${result.rows.length}</b>`,
+      `📄 النطاق: ${scopeLabel} — عدد الصفوف في الملف: <b>${result.rows.length}</b>`,
+      resend && result.latest ? `🕓 آخر تاريخ رد محافظة (J): <b>${result.latest}</b>` : '',
       legal ? `⚖️ القانوني (V): <b>${escapeHtml(legal)}</b>` : '',
     ]
       .filter(Boolean)
@@ -241,12 +271,22 @@ export class DistrictBot {
     const alternate: InlineKeyboard | undefined = wantKml
       ? {
           inline_keyboard: [
-            [{ text: '📊 إرسال نفس البيانات Excel', callback_data: `xls:${index}:${SCOPE_CODE[status]}:${legalButton}` }],
+            [
+              {
+                text: '📊 إرسال نفس البيانات Excel',
+                callback_data: `xls:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resend)}`,
+              },
+            ],
           ],
         }
       : {
           inline_keyboard: [
-            [{ text: '🗺 إرسال نفس البيانات KML', callback_data: `kml:${index}:${SCOPE_CODE[status]}:${legalButton}` }],
+            [
+              {
+                text: '🗺 إرسال نفس البيانات KML',
+                callback_data: `kml:${index}:${SCOPE_CODE[status]}:${legalButton}:${modeCode(resend)}`,
+              },
+            ],
           ],
         }
 
@@ -264,8 +304,10 @@ export class DistrictBot {
 
     const bytes = await buildDistrictWorkbook(dataset, result.rows, {
       district: district.name,
-      scope: statusText(status),
+      scope: scopeLabel,
       legal,
+      columnLimit: columnLetterToIndex(this.config.exportLastColumn) + 1,
+      latestDate: resend ? (result.latest ?? null) : undefined,
     })
     if (bytes.byteLength > FILE_LIMIT) {
       await this.telegram.sendMessage(chatId, 'الملف أكبر من الحد المسموح به لتليجرام. جرّب حياً آخر.')
@@ -286,7 +328,7 @@ export class DistrictBot {
       return
     }
 
-    const [action, rawIndex = '', rawScope = 'p', rawLegal = '0'] = (callback.data ?? '').split(':')
+    const [action, rawIndex = '', rawScope = 'p', rawLegal = '0', rawMode = 'n'] = (callback.data ?? '').split(':')
     if (action !== 'xls' && action !== 'kml') {
       await this.telegram.answerCallbackQuery(callback.id)
       return
@@ -306,6 +348,7 @@ export class DistrictBot {
       scopeFromCode(rawScope),
       legalFromCode(rawLegal),
       action === 'kml',
+      rawMode === 'r',
     )
   }
 

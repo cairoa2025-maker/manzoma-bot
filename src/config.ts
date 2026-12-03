@@ -12,6 +12,10 @@ export type Config = {
   latColumn: string
   lonColumn: string
   legalColumn: string
+  /** عمود تاريخ رد المحافظة (J) المستخدم في فلتر "آخر تاريخ". */
+  replyColumn: string
+  /** آخر عمود يُشمل في ملف الإكسل المُرسل (K افتراضياً). */
+  exportLastColumn: string
   allowedUserIds: number[]
   /** مدة التشغيل بالثواني ثم خروج منظم (0 = بلا حد، للتشغيل الدائم). */
   runSeconds: number
@@ -41,6 +45,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     latColumn: text(env.LAT_COLUMN).toUpperCase() || 'C',
     lonColumn: text(env.LON_COLUMN).toUpperCase() || 'D',
     legalColumn: text(env.LEGAL_COLUMN).toUpperCase() || 'V',
+    replyColumn: text(env.REPLY_COLUMN).toUpperCase() || 'J',
+    exportLastColumn: text(env.EXPORT_LAST_COLUMN).toUpperCase() || 'K',
     allowedUserIds: text(env.TELEGRAM_ALLOWED_USER_IDS)
       .split(',')
       .map((id) => Number.parseInt(id.trim(), 10))

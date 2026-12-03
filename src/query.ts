@@ -16,6 +16,8 @@ export type Query = {
   wantKml: boolean
   status: StatusFilter
   legal: LegalFilter | null
+  /** طلب "مرفوض" أو "إعادة إرسال" (حالة المتغير AH تحتوي "إعادة الدراسة"). */
+  resend: boolean
 }
 
 const KML_PATTERN = /\bkml\b|كمل|ك\.?م\.?ل|خريط|خريطه|خريطة|\bmap\b/i
@@ -23,6 +25,10 @@ const KML_PATTERN = /\bkml\b|كمل|ك\.?م\.?ل|خريط|خريطه|خريطة|
 const ALL_PATTERN = /(^|\s)(الكل|كل\s+المتغيرات|جميع\s+المتغيرات|all)($|\s)/i
 const PENDING_PATTERN = /لم\s+يتم\s+الرد|لم\s+يرد|بدون\s+رد|غير\s+مردود/
 const ANSWERED_PATTERN = /(^|\s)(تم\s+الرد|مردود)($|\s)/
+// "إعادة إرسال" بعد التطبيع تصبح "اعاده ارسال" (الهمزات والتاء المربوطة تُوحَّد).
+const RESEND_PATTERN = /مرفوض|(^|\s)رفض($|\s)|اعاده\s+(ال)?ارسال/
+/** القيمة التي تعني أن المتغير أُعيد إرساله (مرفوض) في العمود AH. */
+const RESEND_STATUS = 'اعاده الدراسه'
 
 export function statusText(status: StatusFilter): string {
   if (status === 'answered') return 'تم الرد فقط'
@@ -51,12 +57,13 @@ export function parseQuery(input: string): Query {
   const normalized = normalizeArabic(raw)
   const wantKml = KML_PATTERN.test(normalized) || KML_PATTERN.test(raw)
   const legal = detectLegal(raw)
+  const resend = RESEND_PATTERN.test(normalized)
 
   let status: StatusFilter
   if (PENDING_PATTERN.test(normalized)) status = 'pending'
   else if (ANSWERED_PATTERN.test(normalized)) status = 'answered'
   else if (ALL_PATTERN.test(normalized) || ALL_PATTERN.test(raw)) status = 'all'
-  else status = legal ? 'answered' : 'pending'
+  else status = legal && !resend ? 'answered' : 'pending'
 
   const cleaned = raw
     .replace(/^\/\w+(@\w+)?/g, ' ')
@@ -66,6 +73,10 @@ export function parseQuery(input: string): Query {
     .replace(/قانون[يى]\s*م[ؤو]قت/g, ' ')
     .replace(/غير\s+قانون[يى]/g, ' ')
     .replace(/قانون[يى]/g, ' ')
+    .replace(/[اإ]عادة\s*(ال)?[اإ]رسال/g, ' ')
+    .replace(/اعاد[هة]\s*(ال)?ارسال/g, ' ')
+    .replace(/مرفوض/g, ' ')
+    .replace(/(^|\s)رفض(?=\s|$)/g, ' ')
     .replace(/لم\s+يتم\s+الرد|لم\s+يرد|بدون\s+رد|غير\s+مردود/g, ' ')
     .replace(/(^|\s)(تم\s+الرد|مردود)(?=\s|$)/g, ' ')
     .replace(/(^|\s)الكل($|\s)/g, ' ')
@@ -74,7 +85,7 @@ export function parseQuery(input: string): Query {
     .replace(/\s+/g, ' ')
     .trim()
 
-  return { districtText: cleaned, wantKml, status, legal }
+  return { districtText: cleaned, wantKml, status, legal, resend }
 }
 
 export function listDistricts(dataset: Dataset): District[] {
@@ -135,7 +146,7 @@ export function matchDistrict(dataset: Dataset, input: string): DistrictMatch {
   return { district: null, candidates: partial.slice(0, 8) }
 }
 
-export type DistrictRows = { rows: RecordRow[]; total: number; answered: number; pending: number }
+export type DistrictRows = { rows: RecordRow[]; total: number; answered: number; pending: number; latest?: string | null }
 
 /** يفلتر صفوف الحي حسب نطاق حالة الرد والعمود V (القانوني). */
 export function rowsForDistrict(
@@ -158,4 +169,42 @@ export function rowsForDistrict(
   }
 
   return { rows, total: all.length, answered, pending: all.length - answered }
+}
+
+/** هل قيمة العمود AH تعني أن المتغير أُعيد إرساله (مرفوض)؟ */
+export function isResendStatus(status: string): boolean {
+  return normalizeArabic(status).includes(RESEND_STATUS)
+}
+
+/** أحدث تاريخ رد محافظة (YYYY-MM-DD) داخل الصفوف، أو null. */
+export function latestReplyDate(rows: RecordRow[]): string | null {
+  let latest = ''
+  for (const row of rows) {
+    if (row.replyDate && row.replyDate > latest) latest = row.replyDate
+  }
+  return latest || null
+}
+
+/**
+ * صفوف "مرفوض / إعادة إرسال": العمود AH يحتوي "إعادة الدراسة"، ولم يتم الرد عليها بعد،
+ * ومحصورة على أحدث تاريخ رد محافظة (العمود J) الموجود في هذه الصفوف.
+ */
+export function resendRowsForDistrict(
+  dataset: Dataset,
+  district: District,
+  legal: LegalFilter | null = null,
+): DistrictRows {
+  const all = dataset.records.filter((record) => districtKey(record.district) === district.key)
+  const answered = all.filter((record) => record.answered).length
+
+  const rejected = all.filter((record) => isResendStatus(record.status) && !record.answered)
+  const latest = latestReplyDate(rejected) ?? latestReplyDate(all)
+
+  let rows = latest ? rejected.filter((record) => record.replyDate === latest) : rejected
+  if (legal) {
+    const target = normalizeArabic(legal)
+    rows = rows.filter((record) => normalizeArabic(record.legal) === target)
+  }
+
+  return { rows, total: all.length, answered, pending: all.length - answered, latest }
 }

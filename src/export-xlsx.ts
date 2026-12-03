@@ -8,6 +8,10 @@ export type ExportMeta = {
   scope: string
   /** الفلتر القانوني المطبق على العمود V، أو null. */
   legal?: string | null
+  /** عدد أعمدة المصدر المشمولة في الملف (افتراضياً كل الأعمدة). */
+  columnLimit?: number
+  /** آخر تاريخ رد محافظة طُبِّق عليه فلتر "مرفوض"، أو null. */
+  latestDate?: string | null
 }
 
 function safeSheetName(name: string): string {
@@ -38,7 +42,9 @@ export async function buildDistrictWorkbook(
     properties: { defaultRowHeight: 18 },
   })
 
-  const headers = [...dataset.headers, 'حالة الرد']
+  const sourceHeaders =
+    meta.columnLimit && meta.columnLimit > 0 ? dataset.headers.slice(0, meta.columnLimit) : dataset.headers
+  const headers = [...sourceHeaders, 'حالة الرد']
   const headerRow = sheet.addRow(headers)
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } }
   headerRow.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1F5F5B' } }
@@ -50,7 +56,7 @@ export async function buildDistrictWorkbook(
   }))
 
   for (const record of rows) {
-    const values = record.cells.map(cellForExport)
+    const values = record.cells.slice(0, sourceHeaders.length).map(cellForExport)
     while (values.length < headers.length - 1) values.push(null)
     values.push(record.answered ? 'تم الرد' : 'لم يتم الرد')
     const row = sheet.addRow(values)
@@ -75,6 +81,10 @@ export async function buildDistrictWorkbook(
     ['لم يتم الرد', rows.length - answered],
     ['النطاق', meta.scope],
     ['الفلتر القانوني (V)', meta.legal ?? 'بدون فلتر'],
+    ['عدد أعمدة المصدر في الملف', sourceHeaders.length],
+    ...(meta.latestDate === undefined
+      ? []
+      : [['آخر تاريخ رد محافظة (J)', meta.latestDate ?? 'بدون فلتر تاريخ'] as [string, string]]),
     ['تاريخ التصدير', new Date().toISOString().slice(0, 16).replace('T', ' ')],
     ['مصدر البيانات', dataset.source],
     ['ورقة المصدر', dataset.sheetName],

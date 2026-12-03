@@ -5,7 +5,7 @@ import { buildDistrictKml, countWithoutCoordinates } from '../src/export-kml'
 import { buildDistrictWorkbook } from '../src/export-xlsx'
 import { loadConfig } from '../src/config'
 import { districtKey, normalizeArabic } from '../src/arabic'
-import { listDistricts, matchDistrict, parseQuery, rowsForDistrict } from '../src/query'
+import { listDistricts, matchDistrict, parseQuery, resendRowsForDistrict, rowsForDistrict } from '../src/query'
 import { isAnswered, parseCoordinate, readWorkbook } from '../src/read'
 import { extractFolderId, parseEmbeddedFolder, parseEmbeddedDate, pickWorkbookFile } from '../src/drive'
 
@@ -21,13 +21,13 @@ const HEADERS = [
   'حالة المعاينة', 'حالة المتغير', 'الحيز العمرانى', 'تاريخ المعاينة',
 ]
 
-type Row = { report: string; variable: string; lat: number | null; lon: number | null; district: string; sheyakha: string; status: string; legal: string; notes?: string }
+type Row = { report: string; variable: string; lat: number | null; lon: number | null; district: string; sheyakha: string; status: string; legal: string; notes?: string; replyDate?: string }
 
 const ROWS: Row[] = [
-  { report: '20180601', variable: '17', lat: 30.14861, lon: 31.33435, district: 'حى المرج', sheyakha: 'المرج القبليه', status: 'جاري الدراسة في المركز الرئيسي', legal: 'قانونى', notes: 'سور حماية' },
-  { report: '2018060100', variable: '18', lat: 30.14724, lon: 31.33222, district: 'حى المرج', sheyakha: 'المرج القبليه', status: '', legal: 'غير قانونى' },
-  { report: '2018060100', variable: '19', lat: 30.15875, lon: 31.33258, district: 'حى المرج', sheyakha: 'المرج البحريه', status: 'بانتظار رد المحافظة', legal: 'قانونى مؤقت' },
-  { report: '2018060100', variable: '22', lat: 30.14853, lon: 31.34084, district: 'حى المرج', sheyakha: 'كفر الشرفا', status: 'لم يتم الرد', legal: 'قانونى' },
+  { report: '20180601', variable: '17', lat: 30.14861, lon: 31.33435, district: 'حى المرج', sheyakha: 'المرج القبليه', status: 'جاري الدراسة في المركز الرئيسي', legal: 'قانونى', notes: 'سور حماية', replyDate: '2026-03-01' },
+  { report: '2018060100', variable: '18', lat: 30.14724, lon: 31.33222, district: 'حى المرج', sheyakha: 'المرج القبليه', status: '', legal: 'غير قانونى', replyDate: '2026-03-01' },
+  { report: '2018060100', variable: '19', lat: 30.15875, lon: 31.33258, district: 'حى المرج', sheyakha: 'المرج البحريه', status: 'إعادة الدراسة في المركز المحلي والتابلت', legal: 'قانونى مؤقت', replyDate: '2026-03-10' },
+  { report: '2018060100', variable: '22', lat: 30.14853, lon: 31.34084, district: 'حى المرج', sheyakha: 'كفر الشرفا', status: 'إعادة الدراسة في المحافظة', legal: 'قانونى', replyDate: '2026-02-01' },
   { report: '20180601', variable: '1', lat: 30.18433, lon: 31.41587, district: 'حى اول السلام', sheyakha: 'السلام الشرقيه', status: 'تم الرد', legal: 'قانونى' },
   { report: '2018060100', variable: '2', lat: null, lon: null, district: 'حى عين شمس', sheyakha: 'عين شمس الشرقيه', status: '', legal: 'مطلوب التحديد' },
 ]
@@ -45,6 +45,7 @@ async function fixture(): Promise<Uint8Array> {
     cells[2] = row.lat
     cells[3] = row.lon
     cells[7] = row.notes ?? null
+    cells[9] = row.replyDate ?? null
     cells[21] = row.legal
     cells[23] = row.district
     cells[24] = row.sheyakha
@@ -72,7 +73,7 @@ describe('قراءة الملف', () => {
   test('يحدد الأعمدة من العناوين ويقرأ الإحداثيات', async () => {
     const dataset = await readWorkbook(await fixture(), config)
     expect(dataset.headers[23]).toBe('اسم المركز')
-    expect(dataset.columns).toEqual({ district: 'X', status: 'AH', lat: 'C', lon: 'D', legal: 'V' })
+    expect(dataset.columns).toEqual({ district: 'X', status: 'AH', lat: 'C', lon: 'D', legal: 'V', reply: 'J' })
     expect(dataset.records[0]!.legal).toBe('قانونى')
     expect(dataset.records).toHaveLength(ROWS.length)
     expect(dataset.records[0]!.district).toBe('حى المرج')
@@ -135,7 +136,7 @@ describe('البحث عن الحي', () => {
 
 describe('فهم طلب المستخدم', () => {
   test('يكتشف طلب KML ويزيل الكلمة من اسم الحي', () => {
-    expect(parseQuery('حي المرج kml')).toEqual({ districtText: 'حي المرج', wantKml: true, status: 'pending', legal: null })
+    expect(parseQuery('حي المرج kml')).toEqual({ districtText: 'حي المرج', wantKml: true, status: 'pending', legal: null, resend: false })
     expect(parseQuery('حي المرج خريطة').wantKml).toBe(true)
   })
 
@@ -146,7 +147,7 @@ describe('فهم طلب المستخدم', () => {
   })
 
   test('الطلب العادي افتراضيًا Excel ولم يتم الرد', () => {
-    expect(parseQuery('حي المرج')).toEqual({ districtText: 'حي المرج', wantKml: false, status: 'pending', legal: null })
+    expect(parseQuery('حي المرج')).toEqual({ districtText: 'حي المرج', wantKml: false, status: 'pending', legal: null, resend: false })
   })
 
   test('يفهم طلب تم الرد وفلتر العمود V', () => {
@@ -155,30 +156,35 @@ describe('فهم طلب المستخدم', () => {
       wantKml: false,
       status: 'answered',
       legal: null,
+      resend: false,
     })
     expect(parseQuery('حي المرج لم يتم الرد')).toEqual({
       districtText: 'حي المرج',
       wantKml: false,
       status: 'pending',
       legal: null,
+      resend: false,
     })
     expect(parseQuery('حي المرج قانوني')).toEqual({
       districtText: 'حي المرج',
       wantKml: false,
       status: 'answered',
       legal: 'قانوني',
+      resend: false,
     })
     expect(parseQuery('حي المرج غير قانوني')).toEqual({
       districtText: 'حي المرج',
       wantKml: false,
       status: 'answered',
       legal: 'غير قانوني',
+      resend: false,
     })
     expect(parseQuery('حي المرج قانوني مؤقت kml')).toEqual({
       districtText: 'حي المرج',
       wantKml: true,
       status: 'answered',
       legal: 'قانوني مؤقت',
+      resend: false,
     })
     expect(parseQuery('حي المرج قانوني لم يتم الرد').status).toBe('pending')
   })
@@ -212,12 +218,61 @@ describe('فلتر حالة الرد والعمود V', () => {
   })
 })
 
+describe('طلب مرفوض / إعادة إرسال', () => {
+  const run = async () => readWorkbook(await fixture(), config)
+
+  test('يفهم «مرفوض» و«إعادة إرسال» كطلب واحد ويزيلهما من اسم الحي', () => {
+    expect(parseQuery('حي المرج مرفوض')).toEqual({
+      districtText: 'حي المرج',
+      wantKml: false,
+      status: 'pending',
+      legal: null,
+      resend: true,
+    })
+    expect(parseQuery('حي المرج إعادة إرسال')).toEqual({
+      districtText: 'حي المرج',
+      wantKml: false,
+      status: 'pending',
+      legal: null,
+      resend: true,
+    })
+    expect(parseQuery('حي المرج اعاده ارسال قانوني')).toEqual({
+      districtText: 'حي المرج',
+      wantKml: false,
+      status: 'pending',
+      legal: 'قانوني',
+      resend: true,
+    })
+    expect(parseQuery('حي المرج إعادة إرسال kml').wantKml).toBe(true)
+  })
+
+  test('يقرأ تاريخ رد المحافظة من العمود J', async () => {
+    const dataset = await run()
+    expect(dataset.columns.reply).toBe('J')
+    expect(dataset.records[2]!.replyDate).toBe('2026-03-10')
+  })
+
+  test('يعرض إعادة الدراسة غير المردودة على أحدث تاريخ رد محافظة فقط', async () => {
+    const dataset = await run()
+    const district = listDistricts(dataset).find((item) => item.key === 'المرج')!
+    const result = resendRowsForDistrict(dataset, district)
+    expect(result.latest).toBe('2026-03-10')
+    expect(result.rows.map((row) => row.varNo)).toEqual(['19'])
+    // "إعادة الدراسة في المركز الرئيسي" تُعتبر تم الرد ولا تدخل في الناتج.
+    expect(resendRowsForDistrict(dataset, district, 'قانوني').rows).toHaveLength(0)
+  })
+})
+
 describe('ملف الإكسل الناتج', () => {
   test('يحتوي الصفوف ويضيف عمود حالة الرد واتجاه RTL', async () => {
     const dataset = await readWorkbook(await fixture(), config)
     const district = listDistricts(dataset).find((item) => item.key === 'المرج')!
     const rows = rowsForDistrict(dataset, district, 'pending').rows
-    const bytes = await buildDistrictWorkbook(dataset, rows, { district: district.name, scope: 'لم يتم الرد فقط' })
+    const bytes = await buildDistrictWorkbook(dataset, rows, {
+      district: district.name,
+      scope: 'لم يتم الرد فقط',
+      columnLimit: 11,
+    })
 
     const output = new ExcelJS.Workbook()
     // ExcelJS يعلن نوع Buffer خاصاً به يختلف عن نوع Node، والقيمة نفسها صحيحة وقت التشغيل.
@@ -226,10 +281,32 @@ describe('ملف الإكسل الناتج', () => {
     expect(sheet.name).toBe('حى المرج')
     expect(sheet.views[0]?.rightToLeft).toBe(true)
     expect(sheet.rowCount).toBe(rows.length + 1)
-    expect(sheet.getRow(1).getCell(HEADERS.length + 1).value).toBe('حالة الرد')
-    expect(sheet.getRow(2).getCell(HEADERS.length + 1).value).toBe('لم يتم الرد')
-    expect(sheet.getRow(2).getCell(24).value).toBe('حى المرج')
+    expect(sheet.getRow(1).getCell(12).value).toBe('حالة الرد')
+    expect(sheet.getRow(2).getCell(12).value).toBe('لم يتم الرد')
+    // عمود الحي (X) بعد حد العمود K لم يعد ضمن الملف.
+    expect(sheet.getRow(2).getCell(24).value).toBeNull()
     expect(output.worksheets[1]?.name).toBe('الملخص')
+  })
+
+  test('يقف عند العمود K ثم يضيف عمود حالة الرد', async () => {
+    const dataset = await readWorkbook(await fixture(), config)
+    const district = listDistricts(dataset).find((item) => item.key === 'المرج')!
+    const rows = rowsForDistrict(dataset, district, 'pending').rows
+    const bytes = await buildDistrictWorkbook(dataset, rows, {
+      district: district.name,
+      scope: 'مرفوض / إعادة إرسال',
+      columnLimit: 11,
+      latestDate: '2026-03-10',
+    })
+
+    const output = new ExcelJS.Workbook()
+    await output.xlsx.load(Buffer.from(bytes) as unknown as Parameters<typeof output.xlsx.load>[0])
+    const sheet = output.worksheets[0]!
+    expect(sheet.columnCount).toBe(12)
+    expect(sheet.getRow(1).getCell(11).value).toBe('رد المحافظة')
+    expect(sheet.getRow(1).getCell(12).value).toBe('حالة الرد')
+    expect(sheet.getRow(1).getCell(13).value).toBeNull()
+    expect(sheet.getRow(2).getCell(10).value).toBe('2026-03-01')
   })
 })
 
